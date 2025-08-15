@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Giselle · 屋顶夜色</title>
+<link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Nunito:wght@400;700&display=swap" rel="stylesheet" />
+<style>
+  :root{ --bubble:#0a1230; --btxt:#ffffff; }
+  *{ box-sizing:border-box }
+  html,body{ height:100%; margin:0 }
+  body{ font-family:'Nunito',system-ui,-apple-system,'Segoe UI',Roboto,Arial; color:#fff; overflow:hidden; background:#081a35; }
+
+  .stage{ position:relative; width:100%; height:100%; isolation:isolate }
+
+  /* 摄像机容器：把背景图和热点都放进来，一起做镜头推进 */
+  .camera{
+    position:absolute; inset:0; z-index:0; overflow:hidden;
+    transform-origin:50% 78%;                 /* 以人物稍下方为中心推进 */
+    animation:kenburns 26s ease-in-out infinite;
+  }
+  @keyframes kenburns{
+    0%   { transform:scale(1.02) translate3d(0,0,0) }
+    50%  { transform:scale(1.07) translate3d(-0.4%, -0.8%, 0) }
+    100% { transform:scale(1.02) translate3d(0,0,0) }
+  }
+
+  /* 背景图铺满 */
+  .camera img{
+    position:absolute; inset:0; margin:auto;
+    width:100%; height:100%; object-fit:cover;
+    object-position:50% 84%;                 /* 构图向下，屋顶与人物更容易入画 */
+    filter:saturate(1.04) contrast(1.03) brightness(1.03);
+  }
+
+  /* 动态星空/流星，单独一层（不随镜头动） */
+  canvas#sky{ position:absolute; inset:0; display:block; z-index:2; pointer-events:none }
+
+  /* 热点：因为放在 .camera 里，所以会跟着镜头动，不会漂 */
+  .hotspot{
+    position:absolute; z-index:1;            /* 在 .camera 里盖住图片 */
+    left:56%;                                 /* 身体中心：左右微调改 left */
+    top:56%;                                  /* 上下微调改 top */
+    width:min(20vw,180px);
+    aspect-ratio:1/1;
+    transform:translate(-50%,-50%);
+    border-radius:50%;
+    background:radial-gradient(circle at 50% 50%, rgba(255,255,255,.10), rgba(255,255,255,0) 60%);
+    cursor:pointer; transition:transform .15s ease;
+  }
+  .hotspot:hover{ transform:translate(-50%,-50%) scale(1.05) }
+  @media (max-width:600px){
+    .hotspot{ left:57%; top:53%; width:30vw }
+  }
+
+  /* 气泡（点击出现，打字机）——放在 stage 上层，始终清晰 */
+  .bubble{
+    position:absolute; z-index:3;
+    left:58%; top:34%; transform:translate(-50%,-100%);
+    max-width:min(76vw,560px);
+    padding:14px 16px; border-radius:14px;
+    background:rgba(10,18,48,.9); color:var(--btxt);
+    border:1px solid rgba(255,255,255,.2);
+    box-shadow:0 12px 30px rgba(0,0,0,.35); backdrop-filter:blur(6px);
+    font-size:clamp(14px,2.6vw,18px); line-height:1.85; letter-spacing:.3px;
+    opacity:0; pointer-events:none; white-space:normal;
+  }
+  .bubble::after{
+    content:""; position:absolute; left:20%; bottom:-18px; width:0; height:0;
+    border:10px solid transparent; border-top-color:rgba(10,18,48,.9);
+    filter:drop-shadow(0 2px 0 rgba(0,0,0,.15));
+  }
+  .bubble.show{ animation:pop .28s ease-out forwards }
+  .bubble.hide{ animation:fade .18s ease-in forwards }
+  @keyframes pop{ from{opacity:0; transform:translate(-50%,-100%) scale(.92)} to{opacity:1; transform:translate(-50%,-100%) scale(1)} }
+  @keyframes fade{ to{opacity:0; transform:translate(-50%,-100%) scale(.96)} }
+
+  /* 打字机光标 */
+  .type-caret{ display:inline-block; width:1px; height:1.2em; vertical-align:-0.2em; margin-left:2px; background:#fff; opacity:.9; animation:caret 1s steps(1,end) infinite }
+  @keyframes caret{ 50%{ opacity:0 } }
+</style>
+</head>
+<body>
+  <div class="stage">
+
+    <!-- 摄像机层：背景图 + 热点（一起做镜头推进） -->
+    <div class="camera">
+      <img src="bg.jpg" alt="屋顶夜色背景"
+           onerror="alert('找不到 bg.jpg：请确认它与 index.html 在同一文件夹，且文件名大小写一致');">
+      <button class="hotspot" id="hot" aria-label="点击查看留言"></button>
+    </div>
+
+    <!-- 动态星空/流星（不参与镜头推进） -->
+    <canvas id="sky"></canvas>
+
+    <!-- 打字机气泡 -->
+    <div class="bubble" id="bubble" aria-live="polite"></div>
+  </div>
+
+<script>
+/* ===== 星星 + 流星（保持动态） ===== */
+const canvas = document.getElementById('sky');
+const ctx = canvas.getContext('2d');
+let DPR=window.devicePixelRatio||1, W=0, H=0, STARS=[], TRAILS=[];
+function fitCanvas(){
+  const box = canvas.parentElement.getBoundingClientRect();
+  W = canvas.width  = Math.floor(box.width  * DPR);
+  H = canvas.height = Math.floor(box.height * DPR);
+  canvas.style.width  = box.width  + 'px';
+  canvas.style.height = box.height + 'px';
+}
+function initStars(){
+  STARS.length=0; TRAILS.length=0;
+  for(let i=0;i<230;i++){
+    STARS.push({x:Math.random()*W, y:Math.random()*H, r:(.6+Math.random()*1.1)*DPR, p:Math.random()*6.283, s:.006+Math.random()*.012});
+  }
+}
+function drawSky(){
+  ctx.clearRect(0,0,W,H);
+
+  // 星星闪烁
+  for(const s of STARS){
+    s.p+=s.s; const a=.35+(Math.sin(s.p)*.5+.5)*.55;
+    ctx.globalAlpha=a; ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,6.283); ctx.fillStyle='#fff'; ctx.fill();
+  }
+
+  // 流星
+  if(Math.random()<0.004){
+    const sx=Math.random()*W*.8 + W*.06, sy=Math.random()*H*.25 + H*.06;
+    const sp=(5+Math.random()*4)*DPR, ang=(-25 - Math.random()*22) * Math.PI/180;
+    TRAILS.push({x:sx,y:sy,vx:Math.cos(ang)*sp,vy:Math.sin(ang)*sp,life:1});
+  }
+  for(let i=TRAILS.length-1;i>=0;i--){
+    const t=TRAILS[i], tx=t.x-t.vx*4, ty=t.y-t.vy*4;
+    const lg=ctx.createLinearGradient(tx,ty,t.x,t.y);
+    lg.addColorStop(0,'rgba(255,255,255,0)'); lg.addColorStop(1,'rgba(170,210,255,.95)');
+    ctx.globalAlpha=1; ctx.strokeStyle=lg; ctx.lineWidth=2*DPR;
+    ctx.beginPath(); ctx.moveTo(tx,ty); ctx.lineTo(t.x,t.y); ctx.stroke();
+    ctx.beginPath(); ctx.arc(t.x,t.y,1.8*DPR,0,6.283); ctx.fillStyle='#d7ebff'; ctx.fill();
+    t.x+=t.vx; t.y+=t.vy; t.life-=.02;
+    if(t.life<=0||t.x<-150||t.y>H+150) TRAILS.splice(i,1);
+  }
+  requestAnimationFrame(drawSky);
+}
+function onResize(){ fitCanvas(); initStars(); }
+window.addEventListener('resize', onResize, {passive:true});
+onResize(); drawSky();
+
+/* ===== 点击热区 -> 打字机气泡 ===== */
+const hot = document.getElementById('hot');
+const bubble = document.getElementById('bubble');
+const full = 'Giselle天工作辛苦了，晚风轻轻吹，愿你梦里都是喜欢的风景。';
+let opened=false, typing=false;
+
+function typeLine(text, el, speed=28){
+  return new Promise(resolve=>{
+    el.textContent=''; let i=0; typing=true;
+    const caret = document.createElement('span'); caret.className='type-caret';
+    el.appendChild(caret);
+    const timer = setInterval(()=>{
+      if(i<text.length){ caret.before(text.charAt(i++)); }
+      else{ clearInterval(timer); typing=false; resolve(); }
+    }, speed);
+  });
+}
+function showBubble(){
+  if(typing) return;
+  bubble.classList.remove('hide'); bubble.classList.add('show');
+  bubble.style.pointerEvents='auto';
+  bubble.innerHTML='';
+  typeLine(full, bubble).then(()=>{});
+  opened=true;
+}
+function hideBubble(){
+  bubble.classList.remove('show'); bubble.classList.add('hide');
+  bubble.style.pointerEvents='none';
+  opened=false;
+}
+hot.addEventListener('click', (e)=>{ e.stopPropagation(); opened?hideBubble():showBubble(); });
+document.addEventListener('click', (e)=>{ if(opened && !bubble.contains(e.target)) hideBubble(); }, true);
+</script>
+</body>
+</html>
